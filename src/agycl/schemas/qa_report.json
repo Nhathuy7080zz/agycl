@@ -1,0 +1,72 @@
+{
+  "type": "object",
+  "properties": {
+    "passed": {
+      "type": "boolean"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "tested_url": {
+      "type": "string"
+    },
+    "viewports_checked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "console_errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "network_errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "major",
+              "minor"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "location",
+          "problem",
+          "expected"
+        ]
+      }
+    }
+  },
+  "required": [
+    "passed",
+    "summary",
+    "tested_url",
+    "viewports_checked",
+    "console_errors",
+    "network_errors",
+    "issues"
+  ]
+}

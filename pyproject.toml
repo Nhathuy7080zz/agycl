@@ -1,0 +1,27 @@
+[project]
+name = "agycl"
+version = "0.1.0"
+description = "Antigravity in Claude: MCP server that gives Claude Code browser QA and second opinions through the Antigravity CLI"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["mcp", "claude-code", "antigravity", "browser-qa", "code-review"]
+dependencies = [
+    "filelock>=4.1.0",
+    "mcp>=2,<3",
+    "psutil>=7.2.2",
+]
+
+[project.scripts]
+agycl = "agycl.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

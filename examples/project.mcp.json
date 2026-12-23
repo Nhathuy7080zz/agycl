@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "agycl": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["--directory", "/absolute/path/to/agycl", "run", "--no-sync", "agycl"]
+    }
+  }
+}

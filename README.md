@@ -1,0 +1,146 @@
+# Antigravity in Claude (`agycl`)
+
+An MCP server that lets Claude Code hand work to the Google Antigravity CLI (`agy`): browser QA in Microsoft Edge, and an independent second opinion on a diff, plan or spec. Each call starts a fresh `agy` session that knows nothing about your project beyond what the call sends.
+
+> Unofficial project. Not affiliated with or endorsed by Google, Anthropic or Microsoft.
+
+```
+Claude Code ──stdio──> agycl ──> agy (new session, empty sandbox)
+                                  └──> chrome-devtools-mcp ──> headless Edge (separate profile)
+```
+
+## Tools
+
+| Tool | What it does | Main arguments |
+|---|---|---|
+| `agy_healthcheck` | Checks `agy`, Node, `chrome-devtools-mcp`, Edge, the `agy` config and the sandbox | none |
+| `agy_browser_qa` | Works through a checklist on a page and reports issues, console errors and failed requests | `url`, `checklist`, `viewports`, `extra_instructions` |
+| `agy_second_opinion` | Reviews material adversarially and returns a verdict with findings | `task`, `content` (up to 80,000 characters), `focus` |
+
+`agy_browser_qa` and `agy_second_opinion` also accept `model`, `effort` and `timeout_seconds` (30 to 900).
+
+They return `{ok, result, meta, permission_notices, denied_actions}`, or `{ok: false, error, ...}` on failure. The shape of `result` is defined in [qa_report.json](src/agycl/schemas/qa_report.json) and [review_report.json](src/agycl/schemas/review_report.json).
+
+## Requirements
+
+- [Claude Code](https://code.claude.com/docs)
+- Google Antigravity CLI: `agy` on `PATH`, already signed in
+- [uv](https://docs.astral.sh/uv/) (it supplies Python 3.10+ if you have none)
+- [Node.js](https://nodejs.org/) with npm
+- Microsoft Edge
+
+Developed and used on Windows 11. The code has macOS and Linux paths, but a full run there has not been tested.
+
+## Install
+
+Clone into a folder you intend to keep: Claude Code runs the server from there.
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/Nhathuy7080zz/agycl.git
+cd agycl
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+macOS / Linux:
+
+```bash
+git clone https://github.com/Nhathuy7080zz/agycl.git
+cd agycl
+sh install.sh
+```
+
+Then start a new Claude Code session and ask Claude to run `agy_healthcheck`.
+
+The installer:
+
+1. Installs the locked Python dependencies into `.venv` in this folder.
+2. Runs `npm install -g chrome-devtools-mcp` if it is missing.
+3. Adds an `edge-devtools` server to `~/.gemini/config/mcp_config.json`.
+4. Allows `mcp(edge-devtools/*)` in `~/.gemini/antigravity-cli/settings.json`.
+5. Registers `agycl` with Claude Code at user scope, so it works in every project.
+
+Config files are backed up next to the original as `*.bak-<timestamp>` before each change. An existing `edge-devtools` entry or `agycl` registration is left alone unless you pass `--force`.
+
+| Option | Effect |
+|---|---|
+| `--dry-run` | Shows the configuration changes without making them (dependencies are still installed into `.venv`) |
+| `--force` | Replaces an existing registration and `edge-devtools` entry |
+| `--uninstall` | Removes the registration, the `agy` config and the Edge profile |
+
+### Manual setup
+
+Run `npm install -g chrome-devtools-mcp` and `uv sync --frozen --no-dev`, copy the entry from [examples/edge-devtools.json](examples/edge-devtools.json) into `mcp_config.json`, add the allow rule from step 4, then register the server:
+
+```bash
+claude mcp add --scope user agycl -- uv --directory /absolute/path/to/agycl run --no-sync agycl
+```
+
+To register it for a single project instead, use [examples/project.mcp.json](examples/project.mcp.json) as that project's `.mcp.json`.
+
+## Usage
+
+Ask Claude in plain language:
+
+> Run `agy_browser_qa` on http://localhost:3000. Checklist: the sign-up form rejects an invalid email; the menu opens at mobile width.
+
+> Get a second opinion from agy on this migration, focused on data loss.
+
+Browser runs can take several minutes and happen one at a time. A second call waits for the first and returns a `busy` error if it cannot start in time.
+
+To have Claude use the tools without being asked, add the rules in [examples/CLAUDE.md](examples/CLAUDE.md) to your own `CLAUDE.md`.
+
+## Configuration
+
+Set these as environment variables on the server, for example with `claude mcp add -e AGY_BIN=...`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AGY_BIN` | `agy` from `PATH` | Path to the `agy` binary |
+| `AGYCL_SKIP_PERMISSIONS` | unset | `1` passes `--dangerously-skip-permissions` to `agy`. This removes the isolation described below, so leave it unset. |
+
+To watch the browser while it runs, remove `--headless` from the `edge-devtools` entry.
+
+## Security and privacy
+
+- **Data leaves your machine.** Checklists, page contents and review material go to the model behind `agy`. Do not send secrets.
+- **Isolation.** `agy` runs with `--sandbox` in an empty folder under the system temp directory. The server selects `agy`'s Default mode for that session, in which reads outside the folder are refused and listed in `denied_actions`.
+- **Known gap.** `agy` can still read other files in the system temp directory. Do not keep secrets there.
+- **Edge.** Runs use their own profile in `~/.cache/agycl/edge-profile`, wiped before each run. Only Edge processes on that profile are ever killed.
+
+`agy`'s permission behavior was checked on version 1.5.25 and may change in later releases.
+
+## Update
+
+```bash
+git pull
+```
+
+Then run the installer again to sync the dependencies.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `agy binary not found on PATH` | Install `agy`, or set `AGY_BIN` |
+| `edge_devtools_mcp` or `edge_devtools_permission` fails | Run the installer again; add `--force` if the entry was edited |
+| `orphaned_edge` fails | A run was interrupted. The next browser run cleans it up |
+| `authentication failed or timed out` | Run `agy` in a terminal and sign in. The healthcheck does not detect this |
+| `agy timed out` | Shorten the checklist or raise `timeout_seconds` |
+| Server missing in Claude Code | Run `claude mcp list`, then start a new session |
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+```
+
+The tests do not call `agy` or open a browser.
+
+## License
+
+Copyright (C) 2026 Nhathuy7080zz
+
+[GNU AGPL v3.0 or later](LICENSE). You may use, change and share this project. If you distribute a modified version, or let others use it over a network, you must offer them its source code under the same license.
