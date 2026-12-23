@@ -1,9 +1,11 @@
-## QA and second opinions (`agycl` MCP)
+## Global QA & Second-Opinion Worker (`agycl` MCP)
+You have access to a global MCP server (`agycl`) wrapping Google Antigravity CLI (`agy`) with Microsoft Edge DevTools in a sandboxed, zero-context session:
 
-- `agy_browser_qa`: run after web UI changes when verification is needed. Pass a reachable `url` and a concrete `checklist`. Never pass secrets.
-- If `passed` is false, fix only `critical` and `major` issues, `console_errors` and unexpected `network_errors`.
-- Stop after 4 fix-and-retest rounds, or 2 identical failures in a row, and report the root cause.
-- Never start two browser runs at once.
-- `agy_second_opinion`: use on risky diffs, migrations or complex designs before finalizing.
-- If a tool fails to start, run `agy_healthcheck` first.
-- If `permission_notices` or `denied_actions` is not empty, report it instead of retrying with broader permissions.
+- `agy_healthcheck`: If `agy_browser_qa` fails, run this first to verify `agy`, `chrome-devtools-mcp`, and Edge.
+- `agy_browser_qa`: Run after web UI/E2E changes or staging deploys when verification is requested/required.
+  - Pass a reachable `url` and a concrete, spec-derived `checklist`. Never pass secrets or raw `.env` values.
+  - On `passed: false`, fix ONLY `critical`, `major`, `console_errors`, and unexpected `network_errors`; ignore `minor` cosmetics unless requested.
+  - **Circuit Breaker:** Max 4 consecutive fix-and-retest rounds. Stop immediately and report root cause after 4 rounds OR 2 consecutive identical failure signatures.
+  - Serialized background runs often exceed 2 minutes — wait for completion; never launch concurrent browser runs.
+  - If `permission_notices` or `denied_actions` appear, report to the user instead of retrying with broader permissions.
+- `agy_second_opinion`: Request an independent zero-context critique on risky diffs, migrations, or complex designs before finalizing.

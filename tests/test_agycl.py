@@ -101,6 +101,40 @@ def test_custom_edge_entry_is_kept_unless_forced(agy_home):
     assert setup_agycl.is_ours(read(server.GEMINI_MCP_CONFIG)["mcpServers"]["edge-devtools"])
 
 
+@pytest.mark.parametrize("original", [None, "# Mine\n\n- rule\n", "# Mine\r\n\r\n- r\u00e8gle\r\n"])
+def test_claude_md_block_round_trip(tmp_path, monkeypatch, original):
+    path = tmp_path / "CLAUDE.md"
+    monkeypatch.setattr(setup_agycl, "CLAUDE_MD", path)
+    if original is not None:
+        path.write_bytes(original.encode("utf-8"))
+
+    setup_agycl.add_claude_md(dry_run=False)
+    installed = path.read_bytes()
+    assert b"agy_browser_qa" in installed
+    assert installed.startswith((original or "").encode("utf-8"))
+    if original and "\r\n" in original:
+        assert installed.count(b"\n") == installed.count(b"\r\n")
+
+    setup_agycl.add_claude_md(dry_run=False)
+    assert path.read_bytes() == installed
+
+    path.write_bytes(installed.replace(b"agy_browser_qa", b"old_name"))
+    setup_agycl.add_claude_md(dry_run=False)
+    assert path.read_bytes() == installed
+
+    setup_agycl.remove_claude_md(dry_run=False)
+    assert path.read_bytes() == (original or "").encode("utf-8")
+
+
+def test_handwritten_claude_md_rules_are_kept(tmp_path, monkeypatch):
+    path = tmp_path / "CLAUDE.md"
+    monkeypatch.setattr(setup_agycl, "CLAUDE_MD", path)
+    path.write_text("Use agycl for QA.\n", encoding="utf-8")
+    setup_agycl.add_claude_md(dry_run=False)
+    setup_agycl.remove_claude_md(dry_run=False)
+    assert path.read_text(encoding="utf-8") == "Use agycl for QA.\n"
+
+
 def test_broken_config_is_not_overwritten(agy_home):
     server.GEMINI_MCP_CONFIG.write_text("{broken", encoding="utf-8")
     with pytest.raises(SystemExit):

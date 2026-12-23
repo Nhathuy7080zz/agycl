@@ -60,6 +60,7 @@ The installer:
 3. Adds an `edge-devtools` server to `~/.gemini/config/mcp_config.json`.
 4. Allows `mcp(edge-devtools/*)` in `~/.gemini/antigravity-cli/settings.json`.
 5. Registers `agycl` with Claude Code at user scope, so it works in every project.
+6. Adds the rules in [examples/CLAUDE.md](examples/CLAUDE.md) to `~/.claude/CLAUDE.md`, so Claude knows when to use the tools. They sit between `<!-- agycl:start -->` and `<!-- agycl:end -->`; running the installer again updates only that block. If your `CLAUDE.md` already mentions `agycl` outside such a block, it is left alone.
 
 Config files are backed up next to the original as `*.bak-<timestamp>` before each change. An existing `edge-devtools` entry or `agycl` registration is left alone unless you pass `--force`.
 
@@ -67,7 +68,7 @@ Config files are backed up next to the original as `*.bak-<timestamp>` before ea
 |---|---|
 | `--dry-run` | Shows the configuration changes without making them (dependencies are still installed into `.venv`) |
 | `--force` | Replaces an existing registration and `edge-devtools` entry |
-| `--uninstall` | Removes the registration, the `agy` config and the Edge profile |
+| `--uninstall` | Removes the registration, the `agy` config, the `CLAUDE.md` block and the Edge profile |
 
 ### Manual setup
 
@@ -77,7 +78,9 @@ Run `npm install -g chrome-devtools-mcp` and `uv sync --frozen --no-dev`, copy t
 claude mcp add --scope user agycl -- uv --directory /absolute/path/to/agycl run --no-sync agycl
 ```
 
-To register it for a single project instead, use [examples/project.mcp.json](examples/project.mcp.json) as that project's `.mcp.json`.
+Finally, copy [examples/CLAUDE.md](examples/CLAUDE.md) into your `~/.claude/CLAUDE.md`.
+
+To register the server for a single project instead, use [examples/project.mcp.json](examples/project.mcp.json) as that project's `.mcp.json`.
 
 ## Usage
 
@@ -89,7 +92,7 @@ Ask Claude in plain language:
 
 Browser runs can take several minutes and happen one at a time. A second call waits for the first and returns a `busy` error if it cannot start in time.
 
-To have Claude use the tools without being asked, add the rules in [examples/CLAUDE.md](examples/CLAUDE.md) to your own `CLAUDE.md`.
+Claude also uses the tools on its own, following the rules the installer adds to `CLAUDE.md`. Edit or delete them there to change that. Running the installer again restores the block.
 
 ## Configuration
 
