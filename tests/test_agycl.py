@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from agycl import server
+from agycl import browser, server
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("setup_agycl", ROOT / "scripts" / "setup_agycl.py")
@@ -19,7 +19,6 @@ spec.loader.exec_module(setup_agycl)
 def agy_home(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "GEMINI_MCP_CONFIG", tmp_path / "mcp_config.json")
     monkeypatch.setattr(server, "AGY_SETTINGS", tmp_path / "settings.json")
-    monkeypatch.setattr(server, "EDGE_PROFILE", tmp_path / "edge-profile")
     return tmp_path
 
 
@@ -70,35 +69,94 @@ def test_invalid_arguments_are_rejected():
         server.agy_second_opinion(task="review", content="x" * (server.MAX_CONTENT + 1))
 
 
-def test_install_then_uninstall_keeps_unrelated_config(agy_home):
-    config = {"mcpServers": {"other": {"command": "other"}}}
-    settings = {"theme": "dark", "permissions": {"allow": ["read(*)"]}}
-    server.GEMINI_MCP_CONFIG.write_text(json.dumps(config), encoding="utf-8")
-    server.AGY_SETTINGS.write_text(json.dumps(settings), encoding="utf-8")
+ENTRY = setup_agycl.browser_entry("uv")
+LEGACY = {"command": "chrome-devtools-mcp", "args": [f"--userDataDir={setup_agycl.LEGACY_PROFILE}"]}
 
-    setup_agycl.add_agy_config(Path("msedge"), force=False, dry_run=False)
-    assert set(read(server.GEMINI_MCP_CONFIG)["mcpServers"]) == {"other", "edge-devtools"}
-    assert server.EDGE_ALLOW_RULE in read(server.AGY_SETTINGS)["permissions"]["allow"]
+
+def write_agy_config(servers, allow):
+    server.GEMINI_MCP_CONFIG.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    server.AGY_SETTINGS.write_text(json.dumps({"theme": "dark", "permissions": {"allow": allow}}), encoding="utf-8")
+
+
+def agy_config():
+    return read(server.GEMINI_MCP_CONFIG)["mcpServers"], read(server.AGY_SETTINGS)["permissions"]["allow"]
+
+
+def test_install_then_uninstall_keeps_unrelated_config(agy_home):
+    other = {"other": {"command": "other"}, "edge-devtools": {"command": "not-agycl"}}
+    write_agy_config(other, ["read(*)", setup_agycl.LEGACY_RULE])
+    setup_agycl.update_agy_config(ENTRY, force=True, drop_legacy=True, dry_run=False)
+    servers, allow = agy_config()
+    assert servers == {**other, "agycl-browser": ENTRY}
+    assert allow == ["read(*)", setup_agycl.LEGACY_RULE, server.BROWSER_ALLOW_RULE]
     assert len(list(agy_home.glob("*.bak-*"))) == 2
 
-    setup_agycl.remove_agy_config(dry_run=False)
-    assert read(server.GEMINI_MCP_CONFIG) == config
-    assert read(server.AGY_SETTINGS) == settings
+    setup_agycl.update_agy_config(None, force=False, drop_legacy=True, dry_run=False)
+    assert agy_config() == (other, ["read(*)", setup_agycl.LEGACY_RULE])
+    assert read(server.AGY_SETTINGS)["theme"] == "dark"
 
 
-def test_dry_run_writes_nothing(agy_home):
-    setup_agycl.add_agy_config(Path("msedge"), force=False, dry_run=True)
+def test_upgrade_replaces_the_edge_only_entry(agy_home):
+    write_agy_config({"edge-devtools": LEGACY}, [setup_agycl.LEGACY_RULE])
+    setup_agycl.update_agy_config(ENTRY, force=False, drop_legacy=False, dry_run=False)
+    assert set(agy_config()[0]) == {"edge-devtools", "agycl-browser"}
+    setup_agycl.update_agy_config(ENTRY, force=True, drop_legacy=True, dry_run=False)
+    assert agy_config() == ({"agycl-browser": ENTRY}, [server.BROWSER_ALLOW_RULE])
+
+
+def test_user_flags_survive_a_reinstall_but_a_moved_folder_is_updated(agy_home):
+    headed = {**ENTRY, "args": [arg for arg in ENTRY["args"] if arg != "--headless"]}
+    write_agy_config({"agycl-browser": headed}, [])
+    setup_agycl.update_agy_config(ENTRY, force=False, drop_legacy=False, dry_run=False)
+    assert agy_config()[0]["agycl-browser"] == headed
+    write_agy_config({"agycl-browser": {"command": "uv", "args": ["--directory", "/old/place"]}}, [])
+    setup_agycl.update_agy_config(ENTRY, force=False, drop_legacy=False, dry_run=False)
+    assert agy_config()[0]["agycl-browser"] == ENTRY
+
+
+def test_dry_run_and_uninstall_create_no_files(agy_home):
+    setup_agycl.update_agy_config(ENTRY, force=False, drop_legacy=True, dry_run=True)
+    setup_agycl.update_agy_config(None, force=False, drop_legacy=True, dry_run=False)
     assert list(agy_home.iterdir()) == []
 
 
-def test_custom_edge_entry_is_kept_unless_forced(agy_home):
-    custom = {"mcpServers": {"edge-devtools": {"command": "mine", "args": []}}}
-    server.GEMINI_MCP_CONFIG.write_text(json.dumps(custom), encoding="utf-8")
-    setup_agycl.add_agy_config(Path("msedge"), force=False, dry_run=False)
-    setup_agycl.remove_agy_config(dry_run=False)
-    assert read(server.GEMINI_MCP_CONFIG) == custom
-    setup_agycl.add_agy_config(Path("msedge"), force=True, dry_run=False)
-    assert setup_agycl.is_ours(read(server.GEMINI_MCP_CONFIG)["mcpServers"]["edge-devtools"])
+@pytest.fixture
+def windows_programs(tmp_path, monkeypatch):
+    """A fake Windows machine; returns a function that installs a browser on it."""
+    monkeypatch.setattr(browser.platform, "system", lambda: "Windows")
+    monkeypatch.delenv("AGYCL_BROWSER", raising=False)
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+
+    def install(name, var="ProgramFiles"):
+        path = tmp_path / var / browser.BROWSERS[name][0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return path
+    return install
+
+
+@pytest.mark.parametrize("name", browser.BROWSERS)
+@pytest.mark.parametrize("var", ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"])
+def test_each_browser_is_detected(windows_programs, name, var):
+    assert browser.find_browser() is None
+    path = windows_programs(name, var)
+    assert browser.find_browser() == (name, path)
+
+
+def test_agycl_browser_overrides_the_order(windows_programs, tmp_path, monkeypatch):
+    windows_programs("edge")
+    brave = windows_programs("brave")
+    assert browser.find_browser()[0] == "edge"
+    monkeypatch.setenv("AGYCL_BROWSER", "Brave")
+    assert browser.find_browser() == ("brave", brave)
+    custom = tmp_path / "thorium.exe"
+    custom.touch()
+    monkeypatch.setenv("AGYCL_BROWSER", str(custom))
+    assert browser.find_browser() == ("thorium", custom)
+    monkeypatch.setenv("AGYCL_BROWSER", "vivaldi")
+    assert browser.find_browser() is None
+    assert "vivaldi" in server.agy_browser_qa(url="http://localhost", checklist="x")["error"]
 
 
 @pytest.mark.parametrize("original", [None, "# Mine\n\n- rule\n", "# Mine\r\n\r\n- r\u00e8gle\r\n"])
@@ -138,5 +196,5 @@ def test_handwritten_claude_md_rules_are_kept(tmp_path, monkeypatch):
 def test_broken_config_is_not_overwritten(agy_home):
     server.GEMINI_MCP_CONFIG.write_text("{broken", encoding="utf-8")
     with pytest.raises(SystemExit):
-        setup_agycl.add_agy_config(Path("msedge"), force=False, dry_run=False)
+        setup_agycl.update_agy_config(ENTRY, force=False, drop_legacy=False, dry_run=False)
     assert server.GEMINI_MCP_CONFIG.read_text(encoding="utf-8") == "{broken"

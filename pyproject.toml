@@ -1,6 +1,6 @@
 [project]
 name = "agycl"
-version = "0.1.0"
+version = "0.2.0"
 description = "Antigravity in Claude: MCP server that gives Claude Code browser QA and second opinions through the Antigravity CLI"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 agycl = "agycl.server:main"
+agycl-browser = "agycl.browser:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

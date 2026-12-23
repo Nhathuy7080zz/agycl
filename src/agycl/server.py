@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -23,16 +22,18 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from agycl import browser
+
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[agycl] %(levelname)s %(message)s")
 log = logging.getLogger("agycl")
 
 SERVER_DIR = Path(__file__).resolve().parent
 SCHEMAS = SERVER_DIR / "schemas"
 SANDBOX = Path(tempfile.gettempdir()) / "agycl-sandbox"
-EDGE_PROFILE = Path.home() / ".cache" / "agycl" / "edge-profile"
 GEMINI_MCP_CONFIG = Path.home() / ".gemini" / "config" / "mcp_config.json"
 AGY_SETTINGS = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
-EDGE_ALLOW_RULE = "mcp(edge-devtools/*)"
+BROWSER_SERVER = "agycl-browser"
+BROWSER_ALLOW_RULE = f"mcp({BROWSER_SERVER}/*)"
 # agy >= 1.5.x ignores "--mode default" (valid: accept-edits, auto, plan) and headless -p runs default to Auto,
 # which reads files outside the workspace without asking. "agentMode": "" selects Default mode for this
 # session only (never saved), so outside-workspace access is soft-denied.
@@ -47,20 +48,6 @@ mcp = MCPServer("agycl")
 def _sandbox() -> Path:
     SANDBOX.mkdir(parents=True, exist_ok=True)
     return SANDBOX
-
-
-def _edge_binary() -> Path | None:
-    system = platform.system()
-    if system == "Windows":
-        candidates = [
-            Path(os.environ.get(var, default)) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-            for var, default in (("ProgramFiles(x86)", r"C:\Program Files (x86)"), ("ProgramFiles", r"C:\Program Files"))
-        ]
-    elif system == "Darwin":
-        candidates = [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
-    else:
-        candidates = [Path(p) for p in (shutil.which("microsoft-edge"), shutil.which("microsoft-edge-stable"), "/usr/bin/microsoft-edge") if p]
-    return next((p for p in candidates if p.exists()), None)
 
 
 def _truncate(text: str | None, limit: int = MAX_OUT) -> str:
@@ -81,25 +68,18 @@ def _kill_tree(proc: psutil.Process) -> None:
     psutil.wait_procs(procs, timeout=5)
 
 
-def _agycl_edge_processes() -> list[psutil.Process]:
-    """msedge processes whose command line names the agycl profile. Never matches other profiles."""
-    marker = str(EDGE_PROFILE).lower().replace("\\", "/")
+def _profile_browser_processes() -> list[psutil.Process]:
+    """Browser processes started on the agycl profile. Never matches other profiles."""
+    marker = f"--user-data-dir={browser.PROFILE}".lower()
     found = []
-    for p in psutil.process_iter(["name", "cmdline"]):
-        try:
-            name = (p.info["name"] or "").lower()
-            if "edge" not in name:
-                continue
-            cmdline = " ".join(p.info["cmdline"] or []).lower().replace("\\", "/")
-            if marker in cmdline:
-                found.append(p)
-        except psutil.Error:
-            continue
+    for p in psutil.process_iter(["cmdline"]):
+        if marker in " ".join(p.info["cmdline"] or []).lower():
+            found.append(p)
     return found
 
 
-def _kill_agycl_edge() -> int:
-    procs = _agycl_edge_processes()
+def _kill_profile_browser() -> None:
+    procs = _profile_browser_processes()
     for p in procs:
         try:
             p.kill()
@@ -107,16 +87,15 @@ def _kill_agycl_edge() -> int:
             pass
     psutil.wait_procs(procs, timeout=5)
     if procs:
-        log.info("terminated %d msedge process(es) on the agycl profile", len(procs))
-    return len(procs)
+        log.info("terminated %d browser process(es) on the agycl profile", len(procs))
 
 
-def _reset_edge_profile() -> None:
-    _kill_agycl_edge()
-    shutil.rmtree(EDGE_PROFILE, ignore_errors=True)
-    if EDGE_PROFILE.exists():
-        log.warning("could not fully delete %s; continuing with leftover state", EDGE_PROFILE)
-    EDGE_PROFILE.mkdir(parents=True, exist_ok=True)
+def _reset_browser_profile() -> None:
+    _kill_profile_browser()
+    shutil.rmtree(browser.PROFILE, ignore_errors=True)
+    if browser.PROFILE.exists():
+        log.warning("could not fully delete %s; continuing with leftover state", browser.PROFILE)
+    browser.PROFILE.mkdir(parents=True, exist_ok=True)
 
 
 def _write_input(text: str) -> Path:
@@ -225,7 +204,7 @@ def _run_agy(prompt: str, schema_path: Path, timeout_seconds: int, model: str = 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
 def agy_healthcheck() -> dict:
-    """Check agy, node, chrome-devtools-mcp, Microsoft Edge, the edge-devtools config and the sandbox."""
+    """Check agy, node, chrome-devtools-mcp, the detected browser, the agy config and the sandbox."""
     checks: dict[str, dict] = {}
 
     def run_version(binary: str | None, *args: str) -> dict:
@@ -242,26 +221,27 @@ def agy_healthcheck() -> dict:
     checks["node"] = run_version(shutil.which("node"), "--version")
     checks["chrome_devtools_mcp"] = run_version(shutil.which("chrome-devtools-mcp"), "--version")
 
-    edge = _edge_binary()
-    checks["edge_binary"] = {"ok": edge is not None, "path": str(edge) if edge else None}
+    found = browser.find_browser()
+    checks["browser"] = ({"ok": True, "name": found[0], "path": str(found[1])} if found
+                         else {"ok": False, "detail": browser.not_found_message()})
 
     try:
         servers = json.loads(GEMINI_MCP_CONFIG.read_text(encoding="utf-8-sig")).get("mcpServers", {})
-        entry = servers.get("edge-devtools")
-        checks["edge_devtools_mcp"] = {"ok": bool(entry) and not entry.get("disabled", False),
-                                       "config": str(GEMINI_MCP_CONFIG),
-                                       "args": entry.get("args") if entry else None}
+        entry = servers.get(BROWSER_SERVER)
+        checks["browser_mcp"] = {"ok": bool(entry) and not entry.get("disabled", False),
+                                 "config": str(GEMINI_MCP_CONFIG),
+                                 "args": entry.get("args") if entry else None}
     except (OSError, ValueError) as exc:
-        checks["edge_devtools_mcp"] = {"ok": False, "detail": str(exc)[:200]}
+        checks["browser_mcp"] = {"ok": False, "detail": str(exc)[:200]}
 
     try:
         allow = json.loads(AGY_SETTINGS.read_text(encoding="utf-8-sig")).get("permissions", {}).get("allow", [])
-        checks["edge_devtools_permission"] = {"ok": EDGE_ALLOW_RULE in allow, "rule": EDGE_ALLOW_RULE}
+        checks["browser_permission"] = {"ok": BROWSER_ALLOW_RULE in allow, "rule": BROWSER_ALLOW_RULE}
     except (OSError, ValueError) as exc:
-        checks["edge_devtools_permission"] = {"ok": False, "detail": str(exc)[:200]}
+        checks["browser_permission"] = {"ok": False, "detail": str(exc)[:200]}
 
-    orphans = [p.pid for p in _agycl_edge_processes()]
-    checks["orphaned_edge"] = {"ok": not orphans, "pids": orphans, "profile": str(EDGE_PROFILE)}
+    orphans = [p.pid for p in _profile_browser_processes()]
+    checks["orphaned_browser"] = {"ok": not orphans, "pids": orphans, "profile": str(browser.PROFILE)}
 
     try:
         probe = _sandbox() / f".probe-{uuid.uuid4().hex}"
@@ -277,7 +257,7 @@ def agy_healthcheck() -> dict:
 QA_PROMPT = """You are an independent, zero-context browser QA agent. You know nothing about this project beyond what is below.
 
 Rules:
-1. Use ONLY the edge-devtools MCP server tools (via call_mcp_tool with ServerName "edge-devtools") to drive Microsoft Edge. Do NOT use /browser and do NOT use the built-in browser_* tools.
+1. Use ONLY the agycl-browser MCP server tools (via call_mcp_tool with ServerName "agycl-browser") to drive the browser. Do NOT use /browser and do NOT use the built-in browser_* tools.
 2. Open {url} in a fresh tab (new_page).
 3. Read the checklist in the workspace file {checklist_file} and execute EVERY item by actually clicking, typing, submitting, and inspecting rendered DOM / accessibility snapshots. Do not assume; verify.
 4. Test layout and overflow at each of these viewports by resizing the page: {viewports}.
@@ -300,7 +280,7 @@ def agy_browser_qa(
     effort: str = "",
     timeout_seconds: int = 300,
 ) -> dict:
-    """Run an independent browser QA pass in headless Microsoft Edge via a fresh, sandboxed agy session.
+    """Run an independent browser QA pass in a detected Chromium-based browser (Edge, Chrome, Brave...) via a fresh, sandboxed agy session.
 
     Returns a qa_report (passed, summary, tested_url, viewports_checked, console_errors, network_errors, issues).
     Browser runs are serialized; a concurrent call waits and returns a busy error if it cannot start in time.
@@ -309,6 +289,8 @@ def agy_browser_qa(
         raise ToolError("url must start with http:// or https://")
     if not checklist.strip():
         raise ToolError("checklist must not be empty")
+    if browser.find_browser() is None:
+        return {"ok": False, "error": browser.not_found_message()}
     timeout_seconds = max(30, min(int(timeout_seconds), 900))
 
     deadline = time.monotonic() + timeout_seconds
@@ -316,24 +298,24 @@ def agy_browser_qa(
         return {"ok": False, "error": "busy: another browser QA run is in progress in this server"}
     try:
         try:
-            file_lock = FileLock(str(_sandbox() / "edge.lock"), timeout=max(deadline - time.monotonic(), 0))
+            file_lock = FileLock(str(_sandbox() / "browser.lock"), timeout=max(deadline - time.monotonic(), 0))
             file_lock.acquire()
         except Timeout:
-            return {"ok": False, "error": "busy: another browser QA run (other session) holds the Edge profile"}
+            return {"ok": False, "error": "busy: another browser QA run (other session) holds the browser profile"}
         try:
             remaining = int(deadline - time.monotonic())
             if remaining < 30:
-                return {"ok": False, "error": "busy: waited too long for the Edge profile lock"}
+                return {"ok": False, "error": "busy: waited too long for the browser profile lock"}
             body = checklist.strip()
             if extra_instructions.strip():
                 body += "\n\nAdditional instructions:\n" + extra_instructions.strip()
             rel = _write_input(body)
             try:
-                _reset_edge_profile()
+                _reset_browser_profile()
                 prompt = QA_PROMPT.format(url=url, viewports=viewports, checklist_file=rel.as_posix())
                 return _run_agy(prompt, SCHEMAS / "qa_report.json", remaining, model, effort)
             finally:
-                _kill_agycl_edge()
+                _kill_profile_browser()
                 (_sandbox() / rel).unlink(missing_ok=True)
         finally:
             file_lock.release()

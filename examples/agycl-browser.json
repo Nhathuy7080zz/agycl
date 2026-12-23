@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agycl-browser": {
+      "command": "uv",
+      "args": [
+        "--directory", "/absolute/path/to/agycl", "run", "--no-sync", "agycl-browser",
+        "--headless", "--viewport=1440x900"
+      ]
+    }
+  }
+}

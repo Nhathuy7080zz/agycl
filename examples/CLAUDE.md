@@ -1,7 +1,7 @@
 ## Global QA & Second-Opinion Worker (`agycl` MCP)
-You have access to a global MCP server (`agycl`) wrapping Google Antigravity CLI (`agy`) with Microsoft Edge DevTools in a sandboxed, zero-context session:
+You have access to a global MCP server (`agycl`) wrapping Google Antigravity CLI (`agy`) with Chromium browser DevTools in a sandboxed, zero-context session:
 
-- `agy_healthcheck`: If `agy_browser_qa` fails, run this first to verify `agy`, `chrome-devtools-mcp`, and Edge.
+- `agy_healthcheck`: If `agy_browser_qa` fails, run this first to verify `agy`, `chrome-devtools-mcp`, and the browser.
 - `agy_browser_qa`: Run after web UI/E2E changes or staging deploys when verification is requested/required.
   - Pass a reachable `url` and a concrete, spec-derived `checklist`. Never pass secrets or raw `.env` values.
   - On `passed: false`, fix ONLY `critical`, `major`, `console_errors`, and unexpected `network_errors`; ignore `minor` cosmetics unless requested.

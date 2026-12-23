@@ -14,11 +14,14 @@ import sys
 import time
 from pathlib import Path
 
-from agycl import server
+from agycl import browser, server
 
 REPO = Path(__file__).resolve().parent.parent
 CLAUDE_MD = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "CLAUDE.md"
 CLAUDE_MD_RULES = REPO / "examples" / "CLAUDE.md"
+# 0.1.0 pinned Microsoft Edge under this name and profile.
+LEGACY_SERVER, LEGACY_RULE = "edge-devtools", "mcp(edge-devtools/*)"
+LEGACY_PROFILE = Path.home() / ".cache" / "agycl" / "edge-profile"
 BLOCK_START, BLOCK_END = "<!-- agycl:start -->", "<!-- agycl:end -->"
 
 
@@ -49,60 +52,47 @@ def save_json(path: Path, data: dict, dry_run: bool) -> None:
     save_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", dry_run)
 
 
-def edge_entry(edge: Path) -> dict:
+def browser_entry(uv: str) -> dict:
     return {
-        "command": "chrome-devtools-mcp",
-        "args": [
-            f"--executablePath={edge}",
-            f"--userDataDir={server.EDGE_PROFILE}",
-            "--headless",
-            "--viewport=1440x900",
-        ],
+        "command": uv,
+        "args": ["--directory", str(REPO), "run", "--no-sync", "agycl-browser", "--headless", "--viewport=1440x900"],
     }
 
 
-def is_ours(entry: dict) -> bool:
-    return f"--userDataDir={server.EDGE_PROFILE}" in entry.get("args", [])
+def is_legacy(entry: dict | None) -> bool:
+    return entry is not None and f"--userDataDir={LEGACY_PROFILE}" in entry.get("args", [])
 
 
-def add_agy_config(edge: Path, force: bool, dry_run: bool) -> None:
+def update_agy_config(entry: dict | None, force: bool, drop_legacy: bool, dry_run: bool) -> None:
+    """Add the browser server and its allow rule, or remove them when entry is None."""
     config = load_json(server.GEMINI_MCP_CONFIG)
+    settings = load_json(server.AGY_SETTINGS)
+    old_config, old_settings = json.dumps(config), json.dumps(settings)
     servers = config.setdefault("mcpServers", {})
-    current = servers.get("edge-devtools")
-    if current is not None and is_ours(current) and not force:
-        print("  edge-devtools already configured")
-    elif current is not None and not force:
-        print("  edge-devtools exists with different settings; left unchanged (--force replaces it)")
-    else:
-        servers["edge-devtools"] = edge_entry(edge)
-        save_json(server.GEMINI_MCP_CONFIG, config, dry_run)
-
-    settings = load_json(server.AGY_SETTINGS)
     allow = settings.setdefault("permissions", {}).setdefault("allow", [])
-    if server.EDGE_ALLOW_RULE in allow:
-        print("  agy allow rule already present")
-    else:
-        allow.append(server.EDGE_ALLOW_RULE)
-        save_json(server.AGY_SETTINGS, settings, dry_run)
 
-
-def remove_agy_config(dry_run: bool) -> None:
-    config = load_json(server.GEMINI_MCP_CONFIG)
-    entry = config.get("mcpServers", {}).get("edge-devtools")
     if entry is None:
-        print("  no edge-devtools entry")
-    elif not is_ours(entry):
-        print("  edge-devtools does not use the agycl profile; it and its allow rule were left unchanged")
-        return
+        servers.pop(server.BROWSER_SERVER, None)
+        if server.BROWSER_ALLOW_RULE in allow:
+            allow.remove(server.BROWSER_ALLOW_RULE)
     else:
-        del config["mcpServers"]["edge-devtools"]
-        save_json(server.GEMINI_MCP_CONFIG, config, dry_run)
+        # An entry that already runs this folder may carry the user's own flags, so keep it.
+        if force or str(REPO) not in servers.get(server.BROWSER_SERVER, {}).get("args", []):
+            servers[server.BROWSER_SERVER] = entry
+        if server.BROWSER_ALLOW_RULE not in allow:
+            allow.append(server.BROWSER_ALLOW_RULE)
+    if drop_legacy and is_legacy(servers.get(LEGACY_SERVER)):
+        del servers[LEGACY_SERVER]
+        if LEGACY_RULE in allow:
+            allow.remove(LEGACY_RULE)
 
-    settings = load_json(server.AGY_SETTINGS)
-    allow = settings.get("permissions", {}).get("allow", [])
-    if server.EDGE_ALLOW_RULE in allow:
-        allow.remove(server.EDGE_ALLOW_RULE)
-        save_json(server.AGY_SETTINGS, settings, dry_run)
+    changed = False
+    for path, data, old in ((server.GEMINI_MCP_CONFIG, config, old_config), (server.AGY_SETTINGS, settings, old_settings)):
+        if json.dumps(data) != old and (entry is not None or path.exists()):
+            save_json(path, data, dry_run)
+            changed = True
+    if not changed:
+        print("  nothing to change")
 
 
 def split_claude_md() -> tuple[str, str, str]:
@@ -157,10 +147,13 @@ def is_registered(claude: str) -> bool:
 def install(force: bool, dry_run: bool) -> None:
     print("[1/5] Checking prerequisites")
     tools = {name: shutil.which(name) for name in ("uv", "node", "npm", "agy", "claude")}
-    edge = server._edge_binary()
-    missing = [name for name, path in tools.items() if not path] + ([] if edge else ["Microsoft Edge"])
+    missing = [name for name, path in tools.items() if not path]
     if missing:
         sys.exit(f"error: missing {', '.join(missing)}. See Requirements in README.md.")
+    found = browser.find_browser()
+    if found is None:
+        sys.exit(f"error: {browser.not_found_message()}")
+    print(f"  browser: {found[0]} ({found[1]})")
 
     print("[2/5] chrome-devtools-mcp")
     if shutil.which("chrome-devtools-mcp"):
@@ -169,10 +162,11 @@ def install(force: bool, dry_run: bool) -> None:
         run([tools["npm"], "install", "-g", "chrome-devtools-mcp"], dry_run)
 
     print("[3/5] agy configuration")
-    add_agy_config(edge, force, dry_run)
+    # Without --force an existing registration may still run 0.1.0, which needs the old entry.
+    registered = is_registered(tools["claude"])
+    update_agy_config(browser_entry(tools["uv"]), force, drop_legacy=force or not registered, dry_run=dry_run)
 
     print("[4/5] Claude Code registration (user scope)")
-    registered = is_registered(tools["claude"])
     if registered and not force:
         print("  agycl is already registered; left unchanged (--force replaces it)")
     else:
@@ -205,25 +199,26 @@ def uninstall(dry_run: bool) -> None:
         print("  not registered")
 
     print("[2/4] agy configuration")
-    remove_agy_config(dry_run)
+    update_agy_config(None, force=False, drop_legacy=True, dry_run=dry_run)
 
     print("[3/4] CLAUDE.md rules")
     remove_claude_md(dry_run)
 
-    print("[4/4] agycl Edge profile")
-    print(f"  {'would delete' if dry_run else 'deleting'} {server.EDGE_PROFILE}")
+    print("[4/4] agycl browser profile")
+    print(f"  {'would delete' if dry_run else 'deleting'} {browser.PROFILE}")
     if dry_run:
         print("\nDry run: no configuration was changed.")
         return
-    server._kill_agycl_edge()
-    shutil.rmtree(server.EDGE_PROFILE, ignore_errors=True)
+    server._kill_profile_browser()
+    shutil.rmtree(browser.PROFILE, ignore_errors=True)
+    shutil.rmtree(LEGACY_PROFILE, ignore_errors=True)
     print("\nDone. chrome-devtools-mcp and this folder were kept; delete them yourself if unused.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uninstall", action="store_true", help="undo the installation")
-    parser.add_argument("--force", action="store_true", help="replace an existing registration and edge-devtools entry")
+    parser.add_argument("--force", action="store_true", help="replace an existing registration and agy browser entry")
     parser.add_argument("--dry-run", action="store_true", help="show what would change without changing it")
     args = parser.parse_args()
     if args.uninstall:
