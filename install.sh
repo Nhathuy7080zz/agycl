@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs agycl. Options: --dry-run, --force, --uninstall
+# Installs agycl. Options: --browser NAME_OR_PATH, --dry-run, --force, --uninstall
 set -e
 root=$(cd "$(dirname "$0")" && pwd)
 if ! command -v uv >/dev/null 2>&1; then

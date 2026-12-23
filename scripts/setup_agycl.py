@@ -144,29 +144,76 @@ def is_registered(claude: str) -> bool:
     return subprocess.run([claude, "mcp", "get", "agycl"], capture_output=True).returncode == 0
 
 
-def install(force: bool, dry_run: bool) -> None:
-    print("[1/5] Checking prerequisites")
-    tools = {name: shutil.which(name) for name in ("uv", "node", "npm", "agy", "claude")}
-    missing = [name for name, path in tools.items() if not path]
-    if missing:
-        sys.exit(f"error: missing {', '.join(missing)}. See Requirements in README.md.")
+def ask_browser() -> str | None:
+    """Let the user pick a browser. Returns a name or a path, or None to keep the current setting."""
+    found, current = browser.installed(), browser.find_browser()
+    print("  Browsers found:" if found else "  No known browser found.")
+    for number, (name, path) in enumerate(found, 1):
+        print(f"    {number}. {name}  {path}")
+    print("  For another Chromium-based browser, open chrome://version in it and copy 'Executable Path'.")
+    hint = f"Enter keeps {current[0]}" if current else "a path is required"
+    while True:
+        try:
+            answer = input(f"  Number or path ({hint}): ").strip().strip('"')
+        except EOFError:  # no keyboard: Windows reports the null device as a terminal
+            print()
+            return None
+        if not answer and current:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(found):
+            return found[int(answer) - 1][0]
+        if answer and not answer.isdigit() and browser.resolve(answer):
+            return answer
+        print("  Not found. Enter a number from the list, or the full path of the browser's executable file.")
+
+
+def choose_browser(option: str | None, dry_run: bool) -> None:
+    if option is None and sys.stdin.isatty():
+        option = ask_browser()
+    if option == "auto":
+        print(f"  {'would clear' if dry_run else 'cleared'} the saved choice")
+        if not dry_run:
+            browser.CHOICE_FILE.unlink(missing_ok=True)
+    elif option:
+        chosen = browser.resolve(option)
+        if chosen is None:
+            sys.exit(f"error: browser '{option}' was not found. Use one of {', '.join(browser.BROWSERS)}, or the full "
+                     "path of its executable file (open chrome://version in the browser and copy 'Executable Path').")
+        value = chosen[0] if option.lower() in browser.BROWSERS else str(chosen[1].resolve())
+        save_text(browser.CHOICE_FILE, value + "\n", dry_run)
+        if os.environ.get("AGYCL_BROWSER"):
+            print("  note: AGYCL_BROWSER is set and takes precedence over this choice")
+        if dry_run:
+            print(f"  browser: {chosen[0]} ({chosen[1]})")
+            return
     found = browser.find_browser()
     if found is None:
         sys.exit(f"error: {browser.not_found_message()}")
     print(f"  browser: {found[0]} ({found[1]})")
 
-    print("[2/5] chrome-devtools-mcp")
+
+def install(browser_option: str | None, force: bool, dry_run: bool) -> None:
+    print("[1/6] Checking prerequisites")
+    tools = {name: shutil.which(name) for name in ("uv", "node", "npm", "agy", "claude")}
+    missing = [name for name, path in tools.items() if not path]
+    if missing:
+        sys.exit(f"error: missing {', '.join(missing)}. See Requirements in README.md.")
+
+    print("[2/6] Browser")
+    choose_browser(browser_option, dry_run)
+
+    print("[3/6] chrome-devtools-mcp")
     if shutil.which("chrome-devtools-mcp"):
         print("  already installed")
     else:
         run([tools["npm"], "install", "-g", "chrome-devtools-mcp"], dry_run)
 
-    print("[3/5] agy configuration")
+    print("[4/6] agy configuration")
     # Without --force an existing registration may still run 0.1.0, which needs the old entry.
     registered = is_registered(tools["claude"])
     update_agy_config(browser_entry(tools["uv"]), force, drop_legacy=force or not registered, dry_run=dry_run)
 
-    print("[4/5] Claude Code registration (user scope)")
+    print("[5/6] Claude Code registration (user scope)")
     if registered and not force:
         print("  agycl is already registered; left unchanged (--force replaces it)")
     else:
@@ -175,7 +222,7 @@ def install(force: bool, dry_run: bool) -> None:
         run([tools["claude"], "mcp", "add", "--scope", "user", "agycl", "--",
              tools["uv"], "--directory", str(REPO), "run", "--no-sync", "agycl"], dry_run)
 
-    print("[5/5] CLAUDE.md rules")
+    print("[6/6] CLAUDE.md rules")
     add_claude_md(dry_run)
 
     if dry_run:
@@ -204,27 +251,31 @@ def uninstall(dry_run: bool) -> None:
     print("[3/4] CLAUDE.md rules")
     remove_claude_md(dry_run)
 
-    print("[4/4] agycl browser profile")
+    print("[4/4] agycl browser profile and saved choice")
     print(f"  {'would delete' if dry_run else 'deleting'} {browser.PROFILE}")
+    print(f"  {'would delete' if dry_run else 'deleting'} {browser.CHOICE_FILE}")
     if dry_run:
         print("\nDry run: no configuration was changed.")
         return
     server._kill_profile_browser()
     shutil.rmtree(browser.PROFILE, ignore_errors=True)
     shutil.rmtree(LEGACY_PROFILE, ignore_errors=True)
+    browser.CHOICE_FILE.unlink(missing_ok=True)
     print("\nDone. chrome-devtools-mcp and this folder were kept; delete them yourself if unused.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uninstall", action="store_true", help="undo the installation")
+    parser.add_argument("--browser", metavar="NAME_OR_PATH",
+                        help=f"browser to use: {', '.join(browser.BROWSERS)}, a path, or auto to detect it")
     parser.add_argument("--force", action="store_true", help="replace an existing registration and agy browser entry")
     parser.add_argument("--dry-run", action="store_true", help="show what would change without changing it")
     args = parser.parse_args()
     if args.uninstall:
         uninstall(args.dry_run)
     else:
-        install(args.force, args.dry_run)
+        install(args.browser, args.force, args.dry_run)
 
 
 if __name__ == "__main__":

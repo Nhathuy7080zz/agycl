@@ -1,6 +1,6 @@
 [project]
 name = "agycl"
-version = "0.2.0"
+version = "0.3.0"
 description = "Antigravity in Claude: MCP server that gives Claude Code browser QA and second opinions through the Antigravity CLI"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

@@ -57,23 +57,25 @@ Then start a new Claude Code session and ask Claude to run `agy_healthcheck`.
 The installer:
 
 1. Installs the locked Python dependencies into `.venv` in this folder.
-2. Runs `npm install -g chrome-devtools-mcp` if it is missing.
-3. Adds an `agycl-browser` server to `~/.gemini/config/mcp_config.json`.
-4. Allows `mcp(agycl-browser/*)` in `~/.gemini/antigravity-cli/settings.json`.
-5. Registers `agycl` with Claude Code at user scope, so it works in every project.
-6. Adds the rules in [examples/CLAUDE.md](examples/CLAUDE.md) to `~/.claude/CLAUDE.md`, so Claude knows when to use the tools. They sit between `<!-- agycl:start -->` and `<!-- agycl:end -->`; running the installer again updates only that block. If your `CLAUDE.md` already mentions `agycl` outside such a block, it is left alone.
+2. Asks which browser to use: pick one from the list or paste a path. See [Choosing the browser](#choosing-the-browser).
+3. Runs `npm install -g chrome-devtools-mcp` if it is missing.
+4. Adds an `agycl-browser` server to `~/.gemini/config/mcp_config.json`.
+5. Allows `mcp(agycl-browser/*)` in `~/.gemini/antigravity-cli/settings.json`.
+6. Registers `agycl` with Claude Code at user scope, so it works in every project.
+7. Adds the rules in [examples/CLAUDE.md](examples/CLAUDE.md) to `~/.claude/CLAUDE.md`, so Claude knows when to use the tools. They sit between `<!-- agycl:start -->` and `<!-- agycl:end -->`; running the installer again updates only that block. If your `CLAUDE.md` already mentions `agycl` outside such a block, it is left alone.
 
 Config files are backed up next to the original as `*.bak-<timestamp>` before each change. An `agycl` registration, or an `agycl-browser` entry that already runs this folder, is left alone unless you pass `--force`.
 
 | Option | Effect |
 |---|---|
+| `--browser NAME_OR_PATH` | Uses this browser without asking; `auto` goes back to automatic detection |
 | `--dry-run` | Shows the configuration changes without making them (dependencies are still installed into `.venv`) |
 | `--force` | Replaces an existing registration and `agycl-browser` entry |
-| `--uninstall` | Removes the registration, the `agy` config, the `CLAUDE.md` block and the browser profile |
+| `--uninstall` | Removes the registration, the `agy` config, the `CLAUDE.md` block, the browser profile and the saved browser choice |
 
 ### Manual setup
 
-Run `npm install -g chrome-devtools-mcp` and `uv sync --frozen --no-dev`, copy the entry from [examples/agycl-browser.json](examples/agycl-browser.json) into `mcp_config.json`, add the allow rule from step 4, then register the server:
+Run `npm install -g chrome-devtools-mcp` and `uv sync --frozen --no-dev`, copy the entry from [examples/agycl-browser.json](examples/agycl-browser.json) into `mcp_config.json`, add the allow rule from step 5, then register the server:
 
 ```bash
 claude mcp add --scope user agycl -- uv --directory /absolute/path/to/agycl run --no-sync agycl
@@ -95,26 +97,41 @@ Browser runs can take several minutes and happen one at a time. A second call wa
 
 Claude also uses the tools on its own, following the rules the installer adds to `CLAUDE.md`. Edit or delete them there to change that. Running the installer again restores the block.
 
-## Browser detection
+## Choosing the browser
 
-Each browser run looks for an installed browser and uses the first one found, in this order: Edge, Chrome, Chromium, Brave, Vivaldi. Nothing needs reinstalling when you switch browsers. `agy_healthcheck` shows which one was picked.
-
-To choose one yourself, set the user environment variable `AGYCL_BROWSER` to a name from that list in lower case, or to the full path of any other Chromium-based browser, then restart Claude Code:
+The installer lists the browsers it finds and asks which one to use. You can also name it directly:
 
 ```powershell
-setx AGYCL_BROWSER brave
+powershell -ExecutionPolicy Bypass -File .\install.ps1 --browser brave
+powershell -ExecutionPolicy Bypass -File .\install.ps1 --browser "D:\Apps\Thorium\thorium.exe"
 ```
 
-If that browser is missing, the run fails with an error instead of falling back to another one.
+Known names are `edge`, `chrome`, `chromium`, `brave` and `vivaldi`. Any other Chromium-based browser works by path; Firefox and Safari do not. If you never choose, the first installed browser in that order is used.
+
+### If the browser is not found
+
+1. Open the browser you want to use and go to `chrome://version`.
+2. Copy the value of **Executable Path** (called **Executable path** in Edge). It looks like this:
+
+   | System | Example |
+   |---|---|
+   | Windows | `C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe` |
+   | macOS | `/Applications/Brave Browser.app/Contents/MacOS/Brave Browser` |
+   | Linux | `/usr/bin/brave-browser` |
+
+3. Put it on a single line in `~/.config/agycl/browser.txt` (on Windows, `C:\Users\YOU\.config\agycl\browser.txt`), replacing what is there. Create the file if it does not exist. Quotes and double backslashes are not needed.
+4. Ask Claude to run `agy_healthcheck`. The `browser` check shows the path in use.
+
+The change applies from the next run; nothing needs reinstalling. A chosen browser that goes missing causes an error instead of a silent switch to another one. Delete the file to return to automatic detection.
 
 ## Configuration
 
-Set `AGYCL_BROWSER` for your whole user account, because `agy` needs it too. The others can be set on the server alone, for example with `claude mcp add -e AGY_BIN=...`.
+Set these as environment variables on the server, for example with `claude mcp add -e AGY_BIN=...`. `AGYCL_BROWSER` is the exception: set it for your whole user account, because `agy` needs it too.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `AGY_BIN` | `agy` from `PATH` | Path to the `agy` binary |
-| `AGYCL_BROWSER` | detected | Browser name or path |
+| `AGYCL_BROWSER` | unset | Browser name or path; overrides the choice saved by the installer |
 | `AGYCL_SKIP_PERMISSIONS` | unset | `1` passes `--dangerously-skip-permissions` to `agy`. This removes the isolation described below, so leave it unset. |
 
 To watch the browser while it runs, remove `--headless` from the `agycl-browser` entry.
@@ -141,7 +158,7 @@ Then run the installer again to sync the dependencies. Coming from 0.1.0, add `-
 | Symptom | Fix |
 |---|---|
 | `agy binary not found on PATH` | Install `agy`, or set `AGY_BIN` |
-| `browser` fails | Install a supported browser, or set `AGYCL_BROWSER` to its path |
+| `browser` fails | Follow [If the browser is not found](#if-the-browser-is-not-found) |
 | `browser_mcp` or `browser_permission` fails | Run the installer again; add `--force` if the entry was edited |
 | `orphaned_browser` fails | A run was interrupted. The next browser run cleans it up |
 | `authentication failed or timed out` | Run `agy` in a terminal and sign in. The healthcheck does not detect this |

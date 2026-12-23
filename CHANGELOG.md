@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- The installer asks which browser to use, or takes it from `--browser NAME_OR_PATH`. The choice is saved in `~/.config/agycl/browser.txt`.
+- When the browser is not found, the error says where its path is set and how to find the right one.
+
 ## 0.2.0
 
 - Detects the installed Chromium-based browser on every run: Edge, Chrome, Chromium, Brave or Vivaldi. `AGYCL_BROWSER` overrides the choice. 0.1.0 worked with Edge only.

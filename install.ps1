@@ -1,4 +1,4 @@
-# Installs agycl. Options: --dry-run, --force, --uninstall
+# Installs agycl. Options: --browser NAME_OR_PATH, --dry-run, --force, --uninstall
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host 'error: uv not found. Install it from https://docs.astral.sh/uv/ and run this again.'

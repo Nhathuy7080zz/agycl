@@ -125,6 +125,7 @@ def windows_programs(tmp_path, monkeypatch):
     """A fake Windows machine; returns a function that installs a browser on it."""
     monkeypatch.setattr(browser.platform, "system", lambda: "Windows")
     monkeypatch.delenv("AGYCL_BROWSER", raising=False)
+    monkeypatch.setattr(browser, "CHOICE_FILE", tmp_path / "config" / "browser.txt")
     for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         monkeypatch.setenv(var, str(tmp_path / var))
 
@@ -157,6 +158,64 @@ def test_agycl_browser_overrides_the_order(windows_programs, tmp_path, monkeypat
     monkeypatch.setenv("AGYCL_BROWSER", "vivaldi")
     assert browser.find_browser() is None
     assert "vivaldi" in server.agy_browser_qa(url="http://localhost", checklist="x")["error"]
+
+
+def test_browser_option_is_saved_and_auto_clears_it(windows_programs, tmp_path):
+    windows_programs("edge")
+    brave = windows_programs("brave")
+    setup_agycl.choose_browser("Brave", dry_run=True)
+    assert not browser.CHOICE_FILE.exists()
+    setup_agycl.choose_browser("Brave", dry_run=False)
+    assert browser.CHOICE_FILE.read_text(encoding="utf-8") == "brave\n"
+    assert browser.find_browser() == ("brave", brave)
+    custom = tmp_path / "my apps" / "thorium.exe"
+    custom.parent.mkdir()
+    custom.touch()
+    setup_agycl.choose_browser(str(custom), dry_run=False)
+    assert browser.find_browser() == ("thorium", custom.resolve())
+    with pytest.raises(SystemExit, match="chrome://version"):
+        setup_agycl.choose_browser("vivaldi", dry_run=False)
+    assert browser.find_browser()[0] == "thorium"
+    setup_agycl.choose_browser("auto", dry_run=False)
+    assert browser.find_browser()[0] == "edge"
+
+
+@pytest.mark.parametrize("answers, expected", [(["2"], "brave"), (["9", "C:/nope.exe", "1"], "edge"), ([""], None)])
+def test_browser_menu(windows_programs, monkeypatch, answers, expected):
+    windows_programs("edge")
+    windows_programs("brave")
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+    assert setup_agycl.ask_browser() == expected
+
+
+def test_menu_without_a_keyboard_keeps_the_current_setting(windows_programs, monkeypatch):
+    windows_programs("edge")
+
+    def no_input(prompt):
+        raise EOFError
+    monkeypatch.setattr("builtins.input", no_input)
+    assert setup_agycl.ask_browser() is None
+
+
+def test_menu_accepts_a_quoted_path_when_nothing_is_found(windows_programs, tmp_path, monkeypatch):
+    custom = tmp_path / "opera.exe"
+    custom.touch()
+    replies = iter(["", f'"{custom}"'])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+    assert setup_agycl.ask_browser() == str(custom)
+
+
+def test_hand_edited_file_and_its_error(windows_programs, tmp_path):
+    windows_programs("edge")
+    browser.CHOICE_FILE.parent.mkdir()
+    custom = tmp_path / "opera.exe"
+    browser.CHOICE_FILE.write_text(f'"{custom}"\r\n', encoding="utf-8-sig")
+    assert browser.find_browser() is None
+    message = browser.not_found_message()
+    assert str(browser.CHOICE_FILE) in message and "chrome://version" in message
+    custom.touch()
+    assert browser.find_browser() == ("opera", custom)
 
 
 @pytest.mark.parametrize("original", [None, "# Mine\n\n- rule\n", "# Mine\r\n\r\n- r\u00e8gle\r\n"])
