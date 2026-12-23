@@ -26,7 +26,7 @@ They return `{ok, result, meta, permission_notices, denied_actions}`, or `{ok: f
 
 - [Claude Code](https://code.claude.com/docs)
 - Google Antigravity CLI: `agy` on `PATH`, already signed in
-- [uv](https://docs.astral.sh/uv/) (it supplies Python 3.10+ if you have none)
+- [uv](https://docs.astral.sh/uv/) (it supplies Python 3.11+ if you have none)
 - [Node.js](https://nodejs.org/) with npm
 - A Chromium-based browser: Edge, Chrome, Chromium, Brave or Vivaldi. Google Chrome itself is not required.
 

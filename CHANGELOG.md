@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Requires Python 3.11 or later. On Python 3.10 the lock file installed `filelock` 4.1.0, which has 44 known vulnerabilities; the fixed releases do not support 3.10.
+
 ## 0.3.0
 
 - The installer asks which browser to use, or takes it from `--browser NAME_OR_PATH`. The choice is saved in `~/.config/agycl/browser.txt`.

@@ -1,14 +1,14 @@
 [project]
 name = "agycl"
-version = "0.3.0"
+version = "0.3.1"
 description = "Antigravity in Claude: MCP server that gives Claude Code browser QA and second opinions through the Antigravity CLI"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = ["mcp", "claude-code", "antigravity", "browser-qa", "code-review"]
 dependencies = [
-    "filelock>=4.1.0",
+    "filelock>=4.3.3",
     "mcp>=2,<3",
     "psutil>=7.2.2",
 ]
